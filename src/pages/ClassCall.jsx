@@ -2,23 +2,20 @@ import { useState, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Camera, CheckCircle, ChevronLeft, User, X, Image as ImageIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-// import { supabase } from '../lib/supabase'; 
+import { supabase } from '../lib/supabase'; // <-- Descomentado!
 
 export default function ClassCall() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth(); // Pegamos o professor logado
+  const { user } = useAuth();
 
-  // Referência para o input de arquivo escondido
   const fileInputRef = useRef(null);
 
-  // Estados da foto e do modal
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Recebe os dados da tela anterior ou usa fallback
   const { date, turma, disciplina } = location.state || {
     date: new Date().toISOString().split('T')[0],
     turma: 'Turma de Teste',
@@ -26,12 +23,16 @@ export default function ClassCall() {
   };
 
   const [students, setStudents] = useState([
-    { id: 1, name: 'Ana Clara Souza', isPresent: true },
-    { id: 2, name: 'Carlos Eduardo Lima', isPresent: true },
+    { id: 1, name: 'Ana Clara Souza', isPresent: false },
+    { id: 2, name: 'Carlos Eduardo Lima', isPresent: false },
     { id: 3, name: 'João Silva Pereira', isPresent: false },
-    { id: 4, name: 'Maria Fernanda Alves', isPresent: true },
+    { id: 4, name: 'Maria Fernanda Alves', isPresent: false },
     { id: 5, name: 'Pedro Henrique Costa', isPresent: false },
-    { id: 6, name: 'Sofia Oliveira', isPresent: true },
+    { id: 6, name: 'Sofia Oliveira', isPresent: false },
+    { id: 7, name: 'Timóteo Dias ', isPresent: false },
+    { id: 8, name: 'Ulisses Lima', isPresent: false },
+    { id: 9, name: 'Victória Pereira', isPresent: false },
+    { id: 10, name: 'Walter Carvalho', isPresent: false },
   ]);
 
   const presentesCount = students.filter(s => s.isPresent).length;
@@ -42,38 +43,128 @@ export default function ClassCall() {
     ));
   };
 
-  // Lida com a captura da imagem
   const handleCaptureImage = (e) => {
     const file = e.target.files[0];
     if (file) {
       setPhotoFile(file);
-      // Cria uma URL temporária para mostrar a miniatura na tela
       setPhotoPreview(URL.createObjectURL(file));
     }
   };
 
-  // Simula o salvamento no banco de dados
+  // O "Motor" Real do Sistema
   const handleSaveCall = async () => {
+    // 1. Validação de UX: Não deixa salvar sem a foto
+    if (!photoFile) {
+      alert("Por favor, registre a foto da turma antes de salvar a chamada!");
+      setIsSaveModalOpen(false); // Fecha o modal pra pessoa tirar a foto
+      return;
+    }
+
     setIsSaving(true);
     
-    // Aqui entrará o código do Supabase (Upload no Storage + Insert nas tabelas)
-    // Por enquanto, um delay de 2 segundos para dar tempo de printar o "Salvando..."
-    setTimeout(() => {
+    try {
+      // 2. Upload da imagem para o Storage
+      const fileExt = photoFile.name ? photoFile.name.split('.').pop() : 'jpg';
+      const fileName = `${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
+      
+      const { error: uploadError } = await supabase.storage
+        .from('class_photos')
+        .upload(fileName, photoFile);
+        
+      if (uploadError) throw uploadError;
+      
+      const { data: { publicUrl } } = supabase.storage
+        .from('class_photos')
+        .getPublicUrl(fileName);
+
+      // 3. Garantir que a Turma existe no banco (Find or Create)
+      let classId;
+      const { data: existingClass, error: findError } = await supabase
+        .from('classes')
+        .select('id')
+        .eq('name', turma)
+        .eq('discipline', disciplina)
+        .maybeSingle(); // maybeSingle não gera erro 406 se vier vazio
+        
+      if (findError) throw findError;
+        
+      if (existingClass) {
+        classId = existingClass.id;
+      } else {
+        const { data: newClass, error: classError } = await supabase
+          .from('classes')
+          .insert([{ name: turma, discipline: disciplina, professor_id: user.id }])
+          .select()
+          .single();
+        if (classError) throw classError;
+        classId = newClass.id;
+      }
+
+      // 4. Garantir que os Alunos existem no banco para essa turma (Truque do MVP)
+      const { data: existingStudents } = await supabase
+        .from('students')
+        .select('id, name')
+        .eq('class_id', classId);
+
+      let dbStudents = existingStudents || [];
+
+      // Se a turma for nova e não tiver alunos no banco, inserimos a nossa lista mockada
+      if (dbStudents.length === 0) {
+        const studentsToInsert = students.map(s => ({ class_id: classId, name: s.name }));
+        const { data: newStudents, error: studentError } = await supabase
+          .from('students')
+          .insert(studentsToInsert)
+          .select();
+        if (studentError) throw studentError;
+        dbStudents = newStudents;
+      }
+
+      // 5. Criar a Sessão de Chamada (A tabela 'attendance_sessions')
+      const { data: session, error: sessionError } = await supabase
+        .from('attendance_sessions')
+        .insert([{ class_id: classId, date: date, photo_url: publicUrl }])
+        .select()
+        .single();
+        
+      if (sessionError) throw sessionError;
+
+      // 6. Salvar a Presença de cada aluno (A tabela 'attendance_records')
+      // Cruzamos o nome local com o ID real gerado pelo banco
+      const recordsToInsert = students.map(localStudent => {
+        const dbStudent = dbStudents.find(db => db.name === localStudent.name);
+        return {
+          session_id: session.id,
+          student_id: dbStudent.id,
+          is_present: localStudent.isPresent
+        };
+      });
+
+      const { error: recordsError } = await supabase
+        .from('attendance_records')
+        .insert(recordsToInsert);
+
+      if (recordsError) throw recordsError;
+
+      // SUCCESSO TOTAL!
       setIsSaving(false);
       setIsSaveModalOpen(false);
       alert('Chamada salva com sucesso!');
-      navigate('/'); // Volta pro painel
-    }, 2000);
+      navigate('/'); 
+
+    } catch (error) {
+      console.error("Erro ao salvar a chamada:", error);
+      alert("Ocorreu um erro ao salvar a chamada no banco de dados.");
+      setIsSaving(false);
+    }
   };
 
   return (
     <div className="h-screen w-full flex flex-col bg-slate-50 text-slate-800 font-sans overflow-hidden">
       
-      {/* Input invisível que abre a câmera no mobile e gerenciador de arquivos no PC */}
       <input 
         type="file" 
         accept="image/*" 
-        capture="environment" // Tenta abrir a câmera traseira por padrão
+        capture="environment" 
         ref={fileInputRef}
         onChange={handleCaptureImage}
         className="hidden"
@@ -88,7 +179,6 @@ export default function ClassCall() {
         <h1 className="text-xl font-bold text-slate-700">Chamada</h1>
         
         <div className="flex gap-2">
-          {/* Botão de abrir a câmera */}
           <button 
             onClick={() => fileInputRef.current.click()}
             className={`p-2 border rounded-md transition relative ${photoPreview ? 'border-green-500 text-green-600 bg-green-50' : 'border-slate-300 text-slate-600 hover:bg-slate-100'}`}
@@ -98,7 +188,6 @@ export default function ClassCall() {
             {photoPreview && <div className="absolute -top-1 -right-1 w-3 h-3 bg-green-500 rounded-full border-2 border-white"></div>}
           </button>
           
-          {/* Botão de abrir o modal de Salvar */}
           <button 
             onClick={() => setIsSaveModalOpen(true)}
             className="p-2 bg-slate-600 text-white rounded-md hover:bg-slate-700 transition shadow-sm"
@@ -143,7 +232,7 @@ export default function ClassCall() {
         ))}
       </div>
 
-      {/* 5. MODAL DE SALVAR (Baseado no seu Figma) */}
+      {/* 5. MODAL DE SALVAR */}
       {isSaveModalOpen && (
         <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
           <div className="bg-white rounded-xl p-5 w-full max-w-sm shadow-2xl">
@@ -164,7 +253,6 @@ export default function ClassCall() {
                 <p><span className="font-semibold">Presença:</span> {presentesCount}/{students.length}</p>
               </div>
 
-              {/* Box da Imagem */}
               <div className="flex flex-col items-center">
                 <span className="text-[10px] font-semibold text-slate-400 uppercase mb-1">Registro</span>
                 <div 
@@ -183,7 +271,6 @@ export default function ClassCall() {
               </div>
             </div>
 
-            {/* Switch de Relatório (Desativado - Fora do MVP) */}
             <div className="flex items-center justify-between py-3 border-y border-slate-100 mb-4">
               <span className="text-sm font-medium text-slate-500">Exportar Relatório</span>
               <div className="w-11 h-6 bg-slate-200 rounded-full flex items-center p-1 cursor-not-allowed opacity-60">
