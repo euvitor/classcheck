@@ -1,9 +1,22 @@
 import Button from "../components/ui/Button"
+import { useTheme } from "../contexts/ThemeContext"
 
 export default function Dev() {
+    const { isDarkMode, toggleTheme } = useTheme()
+
     return (
-        <div className="p-8 space-y-8 bg-slate-50 dark:bg-slate-900 min-h-screen">
-            <h1 className="text-3xl font-bold">Componentes em desenvolvimento</h1>
+
+        <div className="p-8 space-y-8 bg-slate-50 dark:bg-slate-900 min-h-screen dark:text-slate-200">
+            <div className="flex justify-between items-center mb-6">
+                <h1 className="text-3xl font-bold">Componentes em desenvolvimento</h1>
+
+                <button
+                    onClick={toggleTheme}
+                    className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                >
+                    {isDarkMode ? '☀️' : '🌙'}
+                </button>
+            </div>
 
             {/* Seção UI */}
             <section>
