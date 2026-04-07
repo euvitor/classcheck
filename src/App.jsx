@@ -6,6 +6,7 @@ import { Toaster } from 'sonner';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import ClassCall from './pages/ClassCall';
+import Dev from './pages/Dev';
 
 const ProtectedRoute = ({ children }) => {
   const { user, loading } = useAuth();
@@ -31,6 +32,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           <Route path="/chamada" element={<ProtectedRoute><ClassCall /></ProtectedRoute>} />
+          <Route path="/dev" element={<ProtectedRoute><Dev /></ProtectedRoute>} />
         </Routes>
       </AuthProvider>
     </ThemeProvider>
